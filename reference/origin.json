@@ -1,0 +1,20 @@
+{
+  "heir_base": "d19b717b47c24b644bf59cebd0119b40ccb6de38",
+  "pw_opsd_source": "https://github.com/SaFo-Lab/PW-OPSD/tree/ae9573aed6648cef761d041f441bd3569d3457da",
+  "python": "3.12.11 | packaged by Anaconda, Inc. | (main, Jun  5 2025, 13:09:17) [GCC 11.2.0]",
+  "versions": {
+    "torch": "2.10.0",
+    "trl": "0.24.0",
+    "transformers": "4.57.6",
+    "peft": "0.18.1",
+    "accelerate": "1.10.1",
+    "vllm": "0.19.0",
+    "math-verify": "0.8.0",
+    "safetensors": "0.6.2",
+    "pyarrow": "21.0.0",
+    "datasets": "4.0.0",
+    "triton": "3.6.0"
+  },
+  "device": "3, NVIDIA A800 80GB PCIe, 81920 MiB, 615.71.09",
+  "heir_repo": "https://gitee.com/pengbo21/heir"
+}

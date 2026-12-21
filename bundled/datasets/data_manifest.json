@@ -1,0 +1,50 @@
+{
+  "inputs": {
+    "train-0.parquet": {
+      "url": "https://huggingface.co/datasets/siyanzhao/Openthoughts_math_30k_opsd/resolve/1f33e9dc2e8a1c639ca74f8024ad4a9f1f5eae62/data/train-00000-of-00002.parquet",
+      "bytes": 146872297,
+      "sha256": "d0cb1cfc402f211bc3527c6c23cac0561b461dce0bbdd2679c5b9c045ee1cc21",
+      "rows": 14717
+    },
+    "train-1.parquet": {
+      "url": "https://huggingface.co/datasets/siyanzhao/Openthoughts_math_30k_opsd/resolve/1f33e9dc2e8a1c639ca74f8024ad4a9f1f5eae62/data/train-00001-of-00002.parquet",
+      "bytes": 133035982,
+      "sha256": "da396c34d82405c1aeda1f5fa4531140d717a68bbdcdc5ddc99f079d6e13cd26",
+      "rows": 14717
+    },
+    "aime24.parquet": {
+      "url": "https://huggingface.co/datasets/HuggingFaceH4/aime_2024/resolve/2fe88a2f1091d5048c0f36abc874fb997b3dd99a/data/train-00000-of-00001.parquet",
+      "bytes": 81670,
+      "sha256": "26139847601a5037c237d5928b195e7260ca8074cf4f264b794af42847f79ccf",
+      "rows": 30
+    },
+    "aime25.parquet": {
+      "url": "https://huggingface.co/datasets/yentinglin/aime_2025/resolve/6f71d77b0b89b9dabe07ab466c51df33f514df7f/data/train-00000-of-00001-243207c6c994e1bd.parquet",
+      "bytes": 14903,
+      "sha256": "b74b507c1a4de7c9fafd2c83dfe2ef7b80579bcf0e0a754a1765db0f21c205fc",
+      "rows": 30
+    },
+    "hmmt25.parquet": {
+      "url": "https://huggingface.co/datasets/MathArena/hmmt_feb_2025/resolve/6fdc4277120810ff75aa22d2d5489b91f7a262a1/data/train-00000-of-00001.parquet",
+      "bytes": 9191,
+      "sha256": "ccca64d248b89dc0765e40b893fe4ebeab242226a4336027d95d256886a3d5f2",
+      "rows": 30
+    }
+  },
+  "cleaning": {
+    "input_rows": 29434,
+    "removed_empty_rows": 0,
+    "removed_eval_overlap_rows": 0,
+    "removed_train_duplicate_rows": 0,
+    "output_rows": 29434,
+    "unique_eval_problems": 90,
+    "match_rule": "NFC, strip and collapse whitespace, case-sensitive, keep first valid original row"
+  },
+  "output": {
+    "name": "train_clean.parquet",
+    "bytes": 18690411,
+    "sha256": "eabcb70efcdf0ff03293a1a5e3a6c056e3e4b074d0f96f1fa4b592361dfaf3b5",
+    "rows": 29434
+  },
+  "pyarrow_version": "21.0.0"
+}

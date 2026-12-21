@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+.env
+.env.*
+/work/
+/models/
+/runtime/
+/rebuilt/
+/bundled/step100/
+/bundled/final/
+*.safetensors
+*.pt
+*.bin
+*.zip

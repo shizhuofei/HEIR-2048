@@ -1,0 +1,31 @@
+# Single-GPU HEIR, OPSD and PW-OPSD. Use a clean CPython 3.12 environment
+# on Linux x86_64 with glibc >= 2.31 and an NVIDIA driver for CUDA 12.8.
+# Install this file alone from PyPI. vLLM pins torch, torchvision, torchaudio
+# and FlashInfer. PyTorch supplies the matching CUDA libraries and Triton.
+vllm==0.19.0
+torch==2.10.0
+transformers==4.57.6
+trl==0.24.0
+accelerate==1.10.1
+peft==0.18.1
+safetensors==0.6.2
+tokenizers==0.22.2
+huggingface-hub==0.36.2
+
+# Data preparation, training inputs and answer verification.
+datasets==4.0.0
+pyarrow==21.0.0
+pandas==2.3.2
+requests==2.34.2
+numpy==2.2.6
+math-verify==0.8.0
+sympy==1.14.0
+# The tested ANTLR runtime is distributed as a small pure-Python source archive.
+antlr4-python3-runtime==4.9.3
+
+# Keep GPU kernels on the versions used with this vLLM and CUDA 12 stack.
+cuda-python==12.9.4
+nvidia-cutlass-dsl==4.4.2
+quack-kernels==0.3.7
+apache-tvm-ffi==0.1.9
+xgrammar==0.1.33
