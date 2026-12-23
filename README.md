@@ -1,4 +1,22 @@
-# Qwen3-4B 改进版 HEIR 实验
+# HEIR-2048
+
+## Qwen3-8B 单条 Winner、PW 和组内难度反馈
+
+在装有 PyTorch、Transformers、TRL、vLLM 和 math-verify 的训练环境中设置 `PYTHON` 与 `MODEL_ROOT`。默认分别使用仓库内的 `.venv/bin/python` 和 `models` 目录。基座目录应为 `$MODEL_ROOT/Qwen3-8B`，模型文件须与 `portable/qwen3-8b.sha256` 一致。
+
+```bash
+export CUDA_VISIBLE_DEVICES=3,4,5,6
+bash run_difficulty_8b.sh plan
+bash run_difficulty_8b.sh queue
+```
+
+- `queue` 等所有指定 GPU 空闲后训练，`train` 直接训练。每题采样 4 条，只沿最短的已验证正确解蒸馏。无正确解时沿第一条蒸馏，使用数据集参考解。Winner 只有在长度严格小于参考解的 95% 时才同时作为教师提示。
+- 先计算每条回答按有效长度平均的 PW 加权前向 KL，词表分项上限为 0.06。有 Winner 时组权重为 `1 + 0.5 × 明确错误数 / 3`，其余组为 1。截断或无法判分的回答不计为错误。每次优化按全部卡、全部累积微批的有效组权重之和归一化，空回答不计入分母。该实现使用 Transformers 的梯度累积和普通 DDP，在梯度裁剪前归一化。
+- 从基座开始训练 100 步，上限 1024，学习率 5e-6。第 2 阶段加载本次第 100 步 LoRA，另取 1600 道题，续训 50 步，上限 2048，学习率 2e-6。两阶段均用根目录训练器，seed 42，全局 batch 32，固定教师。每 25 步保存断点。
+- 默认保存到 `work/difficulty8b`。查看 `status.json` 和 `runs/main_8B_heir_difficulty{,_2048}/train.log`。每组记录判分、停止情况、候选长度、学生和提示索引及权重。训练日志中的 `winner_as_student_rate` 统计换到非首条候选的比例。另有 `upweighted_rate` 及 `mean_group_weight` 记录加权比例和平均权重。
+- 训练结束后，前 3 张卡分别评测 AIME24、AIME25、HMMT25。每题采样 12 次，开启思考，生成上限 38912，汇总至 `runs/target.md`。可用 `EVAL_AFTER_TRAIN=0` 关闭自动评测，`eval` 可单独评测最终 LoRA。`smoke` 在独立目录中每阶段跑一步。
+
+## Qwen3-4B 改进版 HEIR 实验
 
 ## 从 GitHub 下载
 

@@ -65,6 +65,7 @@ from opsd_gold_config import GOLDConfig
 from data_collator import SelfDistillationDataCollator
 from pw_opsd import position_weights, pw_opsd_loss
 from heir_group import choose_peer, correction_signal, feedback_weights
+from heir_difficulty import choose_winner, difficulty_weights, per_response_pw_loss
 from vllm_compat import (
     build_sampling_params,
     completion_token_ids,
@@ -190,7 +191,16 @@ class OPSDTrainer(SFTTrainer):
         use_pw_opsd: bool = False,
         use_heir_group: bool = False,
         group_feedback_strength: float = 0.5,
+        use_heir_difficulty: bool = False,
     ):
+        if use_heir_difficulty and (
+            not use_cr_opsd or group_size < 2 or not cr_opsd_use_math_verify or not cr_opsd_use_winner_as_student
+            or use_heir_group or use_pw_opsd or reason_first or use_thinking_machines_loss or args.beta != 0 or top_k_loss
+            or not 0 <= group_feedback_strength < float("inf") or not 0 <= cr_opsd_length_margin < 1
+        ):
+            raise ValueError("HEIR difficulty needs verified CR-OPSD, G>=2, winner-as-student and full forward KL.")
+        self.use_heir_difficulty = use_heir_difficulty
+        self._difficulty_totals = None
         if use_heir_group and (
             not use_cr_opsd or group_size < 2 or not cr_opsd_use_math_verify or cr_opsd_use_winner_as_student
             or reason_first or use_thinking_machines_loss or args.beta != 0 or top_k_loss
@@ -289,6 +299,8 @@ class OPSDTrainer(SFTTrainer):
             print(f"Group size G: {self.group_size}")
             if self.use_heir_group:
                 print(f"HEIR peer hints, first student, group feedback strength={self.group_feedback_strength}")
+            if self.use_heir_difficulty:
+                print(f"HEIR winner-as-student, gated winner hint, PW loss, difficulty strength={self.group_feedback_strength}")
             print("Teacher hint will be dynamically selected between y* and on-policy rollouts.")
             print("Correctness is gated; among correct rollouts, shorter ones can dethrone y* as teacher.")
             print(f"{'='*80}\n")
@@ -519,6 +531,7 @@ class OPSDTrainer(SFTTrainer):
         group_advantage=None,
         group_strength=0.5,
         metrics=None,
+        response_weights=None,
     ):
         """
         Compute the generalized Jensen-Shannon Divergence loss for knowledge distillation using F.kl_div. See Eq. (1)
@@ -549,8 +562,15 @@ class OPSDTrainer(SFTTrainer):
             loss: Scalar tensor with the generalized JSD loss
         """
 
+        if response_weights is not None and (
+            beta != 0 or labels is None or logits_are_probs or top_k or reduction != "batchmean"
+            or group_advantage is not None or response_weights.shape != labels.shape[:1]
+        ):
+            raise ValueError("Expected one difficulty weight per response and full forward KL.")
         if (beta == 0 and labels is not None and not logits_are_probs and not top_k
-                and reduction == "batchmean" and (student_logits.size(1) > 64 or group_advantage is not None)):
+                and reduction == "batchmean" and (
+                    student_logits.size(1) > 64 or group_advantage is not None or response_weights is not None
+                )):
             # Recompute small chunks in backward instead of retaining several [B,T,V]
             # FP32 intermediates. Preserve clipping before the vocabulary reduction.
             from torch.utils.checkpoint import checkpoint
@@ -582,6 +602,10 @@ class OPSDTrainer(SFTTrainer):
                 per_row = (weights * per_token).sum(1) / valid.sum(1).clamp_min(1)
                 return per_row.sum() / valid.any(1).sum().clamp_min(1)
             per_token = torch.cat(parts, dim=1)
+            if response_weights is not None:
+                # The denominator is only known after the final microbatch.
+                rows, valid = per_response_pw_loss(per_token, labels)
+                return (rows * response_weights * valid).sum()
             if use_pw_opsd:
                 return pw_opsd_loss(per_token, labels)
             valid = labels.ne(-100)
@@ -980,6 +1004,7 @@ class OPSDTrainer(SFTTrainer):
                 group_advantage=inputs["group_advantage"] if self.use_heir_group else None,
                 group_strength=self.group_feedback_strength,
                 metrics=self._metrics["train"],
+                response_weights=inputs.get("difficulty_weights"),
             )
             del student_logits_for_loss, teacher_logits_for_loss
 
@@ -1740,6 +1765,42 @@ class OPSDTrainer(SFTTrainer):
         # Clear buffer after saving
         self._generation_outputs_buffer.clear()
 
+    @torch.no_grad()
+    def _normalize_difficulty_step(self, model, loss, inputs, ungraded):
+        """Normalize once over every nonempty response in the optimizer update.
+
+        Trainer divides each local sum by the accumulation count and DDP
+        averages gradients across ranks. Undo both factors before clipping.
+        """
+        weights = inputs["difficulty_weights"]
+        labels = inputs["labels"][:, inputs["student_prompt_length"]:]
+        valid = labels.ne(-100).any(1)
+        accumulation = self.current_gradient_accumulation_steps
+        stats = torch.stack((
+            loss.detach().float() * accumulation,
+            (weights * valid).sum(), valid.sum(), ((weights > 1) & valid).sum(),
+            weights.new_tensor(ungraded), weights.new_tensor(weights.numel()),
+        ))
+        if self._difficulty_totals is None:
+            self._difficulty_totals = stats
+        else:
+            self._difficulty_totals += stats
+        if not self.accelerator.sync_gradients:
+            return loss.new_zeros(())
+
+        totals = self.accelerator.reduce(self._difficulty_totals, reduction="sum")
+        self._difficulty_totals = None
+        numerator, denominator, count, upweighted, unknown, groups = totals
+        scale = (self.accelerator.num_processes * accumulation) / denominator.clamp_min(1)
+        for param in model.parameters():
+            if param.grad is not None:
+                param.grad.mul_(scale)
+        metrics = self._metrics["train"]
+        metrics["mean_group_weight"].append((denominator / count.clamp_min(1)).item())
+        metrics["upweighted_rate"].append((upweighted / count.clamp_min(1)).item())
+        metrics["ungraded_rollout_rate"].append((unknown / (self.group_size * groups)).item())
+        return numerator / denominator.clamp_min(1)
+
     @profiling_decorator
     def _training_step_cr_opsd(
         self, model: nn.Module, inputs: dict[str, torch.Tensor | Any], num_items_in_batch: int | None = None
@@ -1850,8 +1911,9 @@ class OPSDTrainer(SFTTrainer):
         length_margin = max(0.0, float(getattr(self, "_cr_opsd_length_margin", 0.0)))
 
         advantages = []
+        difficulty_records = []
         ungraded = 0
-        if self.use_heir_group:
+        if self.use_heir_group or self.use_heir_difficulty:
             clean_texts = self.processing_class.batch_decode(
                 completions_all.flatten(0, 1), skip_special_tokens=True
             )
@@ -1875,7 +1937,7 @@ class OPSDTrainer(SFTTrainer):
             completion_ids_group = completions_all[i]
             completion_text_group = completion_texts_group[i]
 
-            if self.use_heir_group:
+            if self.use_heir_group or self.use_heir_difficulty:
                 start = i * self.group_size
                 texts = clean_texts[start:start + self.group_size]
                 lengths = [len(ids) for ids in self.processing_class(texts, add_special_tokens=False)["input_ids"]]
@@ -1885,12 +1947,25 @@ class OPSDTrainer(SFTTrainer):
                     for j, txt in enumerate(texts)
                 ]
                 ungraded += outcomes.count(None)
-                choice = choose_peer(outcomes, texts, lengths, y_star_len, length_margin)
-                advantages.append(choice.advantage)
                 any_correct_flags.append(float(True in outcomes))
-                if choice.hint is not None:
-                    best_idx = choice.hint
-                    best_len = lengths[best_idx]
+                if self.use_heir_difficulty:
+                    winner = choose_winner(outcomes, lengths, y_star_len, length_margin)
+                    if True in outcomes:
+                        best_idx = winner.student
+                        best_len = lengths[best_idx]
+                    difficulty_records.append(dict(
+                        outcomes=outcomes, lengths=lengths, reference_length=y_star_len,
+                        stopped=stopped[start:start + self.group_size],
+                        student_index=winner.student, hint_index=winner.hint,
+                        difficulty=winner.difficulty,
+                        weight=1 + self.group_feedback_strength * winner.difficulty,
+                    ))
+                else:
+                    choice = choose_peer(outcomes, texts, lengths, y_star_len, length_margin)
+                    advantages.append(choice.advantage)
+                    if choice.hint is not None:
+                        best_idx = choice.hint
+                        best_len = lengths[best_idx]
             else:
                 for j in range(self.group_size):
                     candidate_text = completion_text_group[j]
@@ -1917,7 +1992,9 @@ class OPSDTrainer(SFTTrainer):
             # ``length_margin`` shorter (relative). With margin=0 this reduces to the strict
             # ``best_len < y_star_len`` from the original CR-OPSD design.
             length_threshold = float(y_star_len) * (1.0 - length_margin)
-            if best_idx >= 0 and best_len is not None and float(best_len) < length_threshold:
+            use_hint = (winner.hint is not None if self.use_heir_difficulty else
+                        best_idx >= 0 and best_len is not None and float(best_len) < length_threshold)
+            if use_hint:
                 teacher_from_student = True
                 dominated = True
                 teacher_hint_text = self.processing_class.decode(
@@ -1934,7 +2011,10 @@ class OPSDTrainer(SFTTrainer):
                 self._best_correct_len_total += float(best_len)
                 self._best_correct_count += 1.0
 
-        if self.use_heir_group:
+        if self.use_heir_difficulty:
+            difficulty = torch.tensor([r["difficulty"] for r in difficulty_records], dtype=torch.float32, device=device)
+            inputs["difficulty_weights"] = difficulty_weights(difficulty, self.group_feedback_strength)
+        elif self.use_heir_group:
             inputs["group_advantage"] = torch.tensor(advantages, dtype=torch.float32, device=device)
             metrics = self._metrics["train"]
             metrics["feedback_positive_rate"].append(sum(a > 0 for a in advantages) / batch_size)
@@ -2035,10 +2115,11 @@ class OPSDTrainer(SFTTrainer):
         self._textual_logs["prompt"].extend(gather_object(prompt_texts))
         self._textual_logs["completion"].extend(gather_object(completion_texts_primary))
 
-        for prompt, completion in zip(prompt_texts, completion_texts_primary):
-            self._generation_outputs_buffer.append(
-                {"step": self.state.global_step, "prompt": prompt, "completion": completion}
-            )
+        for i, (prompt, completion) in enumerate(zip(prompt_texts, completion_texts_primary)):
+            record = {"step": self.state.global_step, "prompt": prompt, "completion": completion}
+            if self.use_heir_difficulty:
+                record["group"] = difficulty_records[i]
+            self._generation_outputs_buffer.append(record)
 
         if random.random() < 0.01:
             print(f"\n{'='*80}")
@@ -2049,7 +2130,12 @@ class OPSDTrainer(SFTTrainer):
             print(f"\nCompletion (primary):\n{completion_texts_primary[sample_idx]}")
             print(f"{'='*80}\n")
 
-        loss = super().training_step(model, inputs, num_items_in_batch)
+        if self.use_heir_difficulty:
+            # Trainer divides the numerator by the current accumulation count.
+            loss = super().training_step(model, inputs, None)
+            loss = self._normalize_difficulty_step(model, loss, inputs, ungraded)
+        else:
+            loss = super().training_step(model, inputs, num_items_in_batch)
 
         if (
             self.state.global_step > 0

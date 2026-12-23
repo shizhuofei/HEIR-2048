@@ -33,7 +33,8 @@ class CustomScriptArguments(ScriptArguments):
     train_file: str | None = field(default=None, metadata={"help": "Local OPSD training parquet."})
     use_pw_opsd: bool = field(default=False, metadata={"help": "Use position-weighted OPSD."})
     use_heir_group: bool = field(default=False, metadata={"help": "Use independent peer hints and group feedback."})
-    group_feedback_strength: float = field(default=0.5, metadata={"help": "Set to 0 for the peer-hint-only ablation."})
+    use_heir_difficulty: bool = field(default=False, metadata={"help": "Distill one verified winner with difficulty-weighted PW."})
+    group_feedback_strength: float = field(default=0.5, metadata={"help": "Strength of peer token feedback or winner difficulty weighting."})
     use_tinker_loss: bool = field(
         default=False,
         metadata={
@@ -452,6 +453,7 @@ if __name__ == "__main__":
                 "use_cr_opsd": script_args.use_cr_opsd,
                 "use_pw_opsd": script_args.use_pw_opsd,
                 "use_heir_group": script_args.use_heir_group,
+                "use_heir_difficulty": script_args.use_heir_difficulty,
                 "group_feedback_strength": script_args.group_feedback_strength,
                 "group_size": script_args.group_size,
                 "cr_opsd_use_winner_as_student": script_args.cr_opsd_use_winner_as_student,
@@ -586,6 +588,7 @@ if __name__ == "__main__":
         use_cr_opsd=script_args.use_cr_opsd,
         use_pw_opsd=script_args.use_pw_opsd,
         use_heir_group=script_args.use_heir_group,
+        use_heir_difficulty=script_args.use_heir_difficulty,
         group_feedback_strength=script_args.group_feedback_strength,
         group_size=script_args.group_size,
         cr_opsd_use_winner_as_student=script_args.cr_opsd_use_winner_as_student,
